@@ -1,0 +1,9 @@
+feature,importance
+route_delay_p95_norm,849
+carrier_unreliability,732
+transit_days_norm,445
+cargo_value_tier_norm,417
+cargo_type_risk,365
+vessel_size_norm,351
+hazmat,158
+temp_controlled,153

@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shipment Risk Agent v2 — Test UI</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #07111f;
+      color: #e8eefc;
+    }
+    .topbar {
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      border-bottom: 1px solid #1f3157;
+      background: #08152b;
+    }
+    .title h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .title p {
+      margin: 4px 0 0;
+      color: #91a2c6;
+      font-size: 13px;
+    }
+    .health {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      border: 1px solid #20345e;
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-size: 12px;
+      color: #dce8ff;
+      background: #09182f;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 360px 1fr 360px;
+      gap: 0;
+      height: calc(100vh - 72px);
+    }
+    .panel {
+      border-right: 1px solid #1f3157;
+      overflow: auto;
+      padding: 18px;
+      background: #07111f;
+    }
+    .panel.right {
+      border-right: 0;
+      border-left: 1px solid #1f3157;
+    }
+    .card {
+      background: #09172f;
+      border: 1px solid #1b2f58;
+      border-radius: 18px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.18);
+    }
+    .card h3 {
+      margin: 0 0 14px;
+      font-size: 12px;
+      letter-spacing: .08em;
+      color: #9cb2da;
+      text-transform: uppercase;
+    }
+    .search, select, textarea, button {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid #243b67;
+      background: #0b1b36;
+      color: #eff5ff;
+      font-size: 14px;
+    }
+    .search, select, textarea {
+      padding: 13px 14px;
+      margin-bottom: 10px;
+    }
+    textarea {
+      min-height: 110px;
+      resize: vertical;
+      font-family: inherit;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 140px;
+      gap: 10px;
+    }
+    button {
+      padding: 14px;
+      background: linear-gradient(90deg, #5b57f0, #4f46e5);
+      cursor: pointer;
+      font-weight: 700;
+    }
+    button.secondary {
+      background: #0b1b36;
+    }
+    .shipment-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .shipment-item {
+      border: 1px solid #1f335d;
+      background: #0a1630;
+      border-radius: 16px;
+      padding: 14px;
+      cursor: pointer;
+    }
+    .shipment-item.active {
+      border-color: #6b6bff;
+      box-shadow: inset 0 0 0 1px #6b6bff;
+    }
+    .shipment-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .mode-badge {
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      background: #13284b;
+      border: 1px solid #2b4577;
+      color: #dce8ff;
+    }
+    .muted {
+      color: #9ab0d8;
+      font-size: 13px;
+    }
+    .price {
+      margin-top: 6px;
+      color: #cfe0ff;
+      font-size: 13px;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+    .map-wrap {
+      position: relative;
+      height: 100%;
+      background: #081326;
+    }
+    .floating-card {
+      position: absolute;
+      z-index: 500;
+      top: 18px;
+      left: 18px;
+      max-width: 390px;
+      background: rgba(9, 23, 47, .93);
+      border: 1px solid #1b2f58;
+      border-radius: 20px;
+      padding: 16px;
+      backdrop-filter: blur(6px);
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      row-gap: 8px;
+      font-size: 14px;
+    }
+    .score {
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .score-number {
+      font-size: 54px;
+      font-weight: 800;
+      line-height: 1;
+      margin-bottom: 8px;
+    }
+    .risk-badge {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .04em;
+    }
+    .LOW { color: #4ade80; background: rgba(74,222,128,.12); border: 1px solid rgba(74,222,128,.28); }
+    .MEDIUM { color: #fbbf24; background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.28); }
+    .HIGH { color: #f87171; background: rgba(248,113,113,.12); border: 1px solid rgba(248,113,113,.28); }
+    .CRITICAL { color: #ef4444; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.28); }
+    .grid2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .mini {
+      background: #0b1b36;
+      border: 1px solid #223a67;
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .mini .label {
+      color: #98acd2;
+      font-size: 12px;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+    .mini .value {
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .list {
+      margin: 0;
+      padding-left: 18px;
+    }
+    .list li {
+      margin-bottom: 8px;
+      color: #dbe8ff;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .fresh-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .source-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 12px;
+      border: 1px solid #253d68;
+      background: #0b1b36;
+      width: fit-content;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      display: inline-block;
+    }
+    .live { background: #22c55e; }
+    .cache { background: #f59e0b; }
+    .mock { background: #8b5cf6; }
+    .ors { background: #3b82f6; }
+    .error { background: #ef4444; }
+    .unknown { background: #64748b; }
+    .coords {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #c5d8ff;
+      word-break: break-word;
+    }
+    .empty {
+      color: #91a2c6;
+      font-size: 14px;
+    }
+    @media (max-width: 1400px) {
+      .app { grid-template-columns: 340px 1fr 320px; }
+    }
+    @media (max-width: 1100px) {
+      .app { grid-template-columns: 1fr; height: auto; }
+      .panel, .panel.right { border: 0; border-bottom: 1px solid #1f3157; }
+      .map-wrap { height: 60vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="title">
+      <h1>Shipment Risk Agent v2</h1>
+      <p>Sea · Road · Air · backend-driven coordinates</p>
+    </div>
+    <div class="health" id="health"></div>
+  </div>
+
+  <div class="app">
+    <div class="panel">
+      <div class="card">
+        <h3>Assessment Controls</h3>
+        <input class="search" id="search" placeholder="Search shipment, carrier, cargo..." />
+        <div class="row">
+          <select id="modeFilter">
+            <option value="all">All modes</option>
+            <option value="sea">Sea</option>
+            <option value="road">Road</option>
+            <option value="air">Air</option>
+          </select>
+          <button class="secondary" id="refreshBtn">Refresh</button>
+        </div>
+        <select id="shipmentSelect"></select>
+        <textarea id="queryBox"></textarea>
+        <button id="assessBtn">Assess Risk</button>
+      </div>
+
+      <div class="card">
+        <h3>Shipments</h3>
+        <div id="shipmentList" class="shipment-list"></div>
+      </div>
+    </div>
+
+    <div class="map-wrap">
+      <div class="floating-card" id="summaryCard" style="display:none;"></div>
+      <div id="map"></div>
+    </div>
+
+    <div class="panel right">
+      <div class="card" id="scoreCard">
+        <h3>Assessment Summary</h3>
+        <div class="empty">Select a shipment and run an assessment.</div>
+      </div>
+
+      <div class="card" id="positionCard" style="display:none;"></div>
+      <div class="card" id="signalsCard" style="display:none;"></div>
+      <div class="card" id="freshnessCard" style="display:none;"></div>
+      <div class="card" id="issueCard" style="display:none;"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+
+    const state = {
+      shipments: [],
+      filtered: [],
+      selected: null,
+      assessment: null,
+    };
+
+    const healthEl = document.getElementById("health");
+    const shipmentListEl = document.getElementById("shipmentList");
+    const shipmentSelectEl = document.getElementById("shipmentSelect");
+    const queryBoxEl = document.getElementById("queryBox");
+    const searchEl = document.getElementById("search");
+    const modeFilterEl = document.getElementById("modeFilter");
+    const assessBtnEl = document.getElementById("assessBtn");
+    const refreshBtnEl = document.getElementById("refreshBtn");
+
+    const scoreCardEl = document.getElementById("scoreCard");
+    const positionCardEl = document.getElementById("positionCard");
+    const signalsCardEl = document.getElementById("signalsCard");
+    const freshnessCardEl = document.getElementById("freshnessCard");
+    const issueCardEl = document.getElementById("issueCard");
+    const summaryCardEl = document.getElementById("summaryCard");
+
+    const map = L.map("map").setView([20, 70], 4);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      maxZoom: 19
+    }).addTo(map);
+
+    let assetMarker = null;
+    let destMarker = null;
+    let routeLine = null;
+
+    const PORT_COORDS = {
+      QAHMD: [25.2867, 51.5333],
+      SGSIN: [1.2644, 103.8400],
+      NLRTM: [51.9225, 4.4792],
+      CNSHA: [31.2304, 121.4737],
+      USLAX: [33.7405, -118.2728],
+      LKCMB: [6.9271, 79.8612],
+      DEHAM: [53.5511, 9.9937],
+      INDEL: [28.6139, 77.2090],
+      INMAA: [13.0827, 80.2707],
+      INTRICHY: [10.7905, 78.7047],
+      INMDU: [9.9252, 78.1198],
+      INTUT: [8.7642, 78.1348],
+      KMIA: [25.7959, -80.2870],
+      KMEM: [35.0425, -89.9767],
+      KJFK: [40.6413, -73.7781],
+      VABB: [19.0896, 72.8656],
+      VTBS: [13.6900, 100.7501],
+      WSSS: [1.3644, 103.9915]
+    };
+
+    function riskClass(level) {
+      return level || "LOW";
+    }
+
+    function modeLabel(mode) {
+      return (mode || "").toUpperCase();
+    }
+
+    function formatMoney(value) {
+      if (value == null) return "-";
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 0
+      }).format(value);
+    }
+
+    function buildQuery(shipment) {
+      if (!shipment) return "";
+      if (shipment.transport_mode === "road") {
+        return `Assess road shipment #${shipment.shipment_id}`;
+      }
+      if (shipment.transport_mode === "air") {
+        return `Assess air shipment #${shipment.shipment_id}`;
+      }
+      return `Assess risk for shipment #${shipment.shipment_id}`;
+    }
+
+    function getAssetPosition(assessment) {
+      if (!assessment) return null;
+      return assessment.vessel_position || assessment.truck_position || assessment.flight_position || null;
+    }
+
+    function getDestinationCoords() {
+      if (!state.selected) return null;
+      if (state.selected.destination_airport && PORT_COORDS[state.selected.destination_airport]) {
+        return PORT_COORDS[state.selected.destination_airport];
+      }
+      if (state.selected.destination_port && PORT_COORDS[state.selected.destination_port]) {
+        return PORT_COORDS[state.selected.destination_port];
+      }
+      return null;
+    }
+
+    function renderHealth(data) {
+      const items = [
+        { label: `status: ${data.status}`, ok: data.status === "ok" },
+        { label: `ml: ${data.ml_model_loaded ? "ready" : "off"}`, ok: !!data.ml_model_loaded },
+        { label: `cache: ${data.cache_connected ? "on" : "off"}`, ok: !!data.cache_connected },
+        { label: `db: ${data.db_connected ? "on" : "off"}`, ok: !!data.db_connected },
+      ];
+      healthEl.innerHTML = items.map(item => `
+        <div class="pill"><span style="color:${item.ok ? "#22c55e" : "#ef4444"}">●</span> ${item.label}</div>
+      `).join("");
+    }
+
+    function renderShipmentList() {
+      shipmentSelectEl.innerHTML = state.filtered.map(s => `
+        <option value="${s.shipment_id}">
+          ${s.shipment_id} · ${s.transport_mode.toUpperCase()} · ${s.cargo_type}
+        </option>
+      `).join("");
+
+      if (state.selected) {
+        shipmentSelectEl.value = state.selected.shipment_id;
+      }
+
+      shipmentListEl.innerHTML = state.filtered.map(s => `
+        <div class="shipment-item ${state.selected && state.selected.shipment_id === s.shipment_id ? "active" : ""}"
+             onclick="selectShipment('${s.shipment_id}')">
+          <div class="shipment-top">
+            <div style="font-size:15px;font-weight:700;">${s.shipment_id}</div>
+            <div class="mode-badge">${modeLabel(s.transport_mode)}</div>
+          </div>
+          <div class="muted">${s.carrier_name || "-" } · ${s.cargo_type || "-"}</div>
+          <div class="muted" style="margin-top:6px;">${s.origin_port || "-"} → ${s.destination_airport || s.destination_port || "-"}</div>
+          <div class="price">${formatMoney(s.cargo_value_usd)}</div>
+        </div>
+      `).join("");
+    }
+
+    function applyFilters() {
+      const term = searchEl.value.trim().toLowerCase();
+      const mode = modeFilterEl.value;
+
+      state.filtered = state.shipments.filter(s => {
+        const modeOk = mode === "all" || s.transport_mode === mode;
+        const text = [
+          s.shipment_id,
+          s.carrier_name,
+          s.cargo_type,
+          s.origin_port,
+          s.destination_port,
+          s.destination_airport
+        ].join(" ").toLowerCase();
+        const termOk = !term || text.includes(term);
+        return modeOk && termOk;
+      });
+
+      if (!state.selected || !state.filtered.find(s => s.shipment_id === state.selected.shipment_id)) {
+        state.selected = state.filtered[0] || null;
+      }
+
+      renderShipmentList();
+      if (state.selected) {
+        queryBoxEl.value = buildQuery(state.selected);
+      }
+    }
+
+    window.selectShipment = function(shipmentId) {
+      state.selected = state.shipments.find(s => s.shipment_id === shipmentId) || null;
+      renderShipmentList();
+      if (state.selected) {
+        shipmentSelectEl.value = state.selected.shipment_id;
+        queryBoxEl.value = buildQuery(state.selected);
+      }
+    };
+
+    function renderSummary(assessment) {
+      const level = riskClass(assessment.risk_level);
+      scoreCardEl.innerHTML = `
+        <h3>Assessment Summary</h3>
+        <div class="score">
+          <div class="score-number ${level}">${assessment.final_risk_score ?? "-"}</div>
+          <div class="risk-badge ${level}">${assessment.risk_level || "UNKNOWN"}</div>
+        </div>
+        <div class="kv">
+          <div class="muted">Shipment</div><div>${assessment.shipment_id || "-"}</div>
+          <div class="muted">Mode</div><div>${assessment.transport_mode || "-"}</div>
+          <div class="muted">Confidence</div><div>${assessment.score_confidence || "-"}</div>
+          <div class="muted">Base ML Score</div><div>${assessment.base_ml_score ?? "-"}</div>
+          <div class="muted">Latency</div><div>${assessment.pipeline_latency_ms ?? "-"} ms</div>
+          <div class="muted">Timestamp</div><div>${assessment.timestamp || "-"}</div>
+        </div>
+      `;
+
+      summaryCardEl.style.display = "block";
+      summaryCardEl.innerHTML = `
+        <h3 style="margin-top:0;">Assessment Summary</h3>
+        <div class="kv">
+          <div class="muted">Shipment</div><div>${assessment.shipment_id || "-"}</div>
+          <div class="muted">Mode</div><div>${assessment.transport_mode || "-"}</div>
+          <div class="muted">Carrier</div><div>${state.selected?.carrier_name || "-"}</div>
+          <div class="muted">Cargo</div><div>${state.selected?.cargo_type || "-"}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <div class="pill">${state.selected?.origin_port || "-"} → ${state.selected?.destination_airport || state.selected?.destination_port || "-"}</div>
+          <div class="pill">${formatMoney(state.selected?.cargo_value_usd)}</div>
+        </div>
+      `;
+    }
+
+    function renderPosition(assessment) {
+      const pos = getAssetPosition(assessment);
+      positionCardEl.style.display = "block";
+
+      if (!pos) {
+        positionCardEl.innerHTML = `<h3>Position Details</h3><div class="empty">No position returned by backend.</div>`;
+        return;
+      }
+
+      const speed = pos.speed_knots ?? pos.speed_kmh ?? pos.velocity_mps ?? "-";
+      const speedLabel =
+        pos.speed_knots != null ? "Speed (kn)" :
+        pos.speed_kmh != null ? "Speed (km/h)" :
+        pos.velocity_mps != null ? "Velocity (m/s)" : "Speed";
+
+      const distance = pos.distance_to_port_nm ?? pos.distance_to_dest_km ?? "-";
+      const distanceLabel =
+        pos.distance_to_port_nm != null ? "Distance to port" :
+        pos.distance_to_dest_km != null ? "Distance to destination" : "Distance";
+
+      positionCardEl.innerHTML = `
+        <h3>Position Details</h3>
+        <div class="grid2">
+          <div class="mini"><div class="label">Latitude</div><div class="value">${pos.lat ?? "-"}</div></div>
+          <div class="mini"><div class="label">Longitude</div><div class="value">${pos.lon ?? "-"}</div></div>
+          <div class="mini"><div class="label">${speedLabel}</div><div class="value">${speed}</div></div>
+          <div class="mini"><div class="label">Heading</div><div class="value">${pos.heading ?? "-"}</div></div>
+          <div class="mini"><div class="label">${distanceLabel}</div><div class="value">${distance}</div></div>
+          <div class="mini"><div class="label">Position source</div><div class="value">${pos.source ?? "-"}</div></div>
+        </div>
+        <div style="margin-top:14px;" class="coords">
+          Backend coordinates used directly: [${pos.lat}, ${pos.lon}]
+        </div>
+        ${pos.fallback_reason ? `<div style="margin-top:10px;" class="muted">Fallback: ${pos.fallback_reason}</div>` : ""}
+      `;
+    }
+
+    function renderSignals(assessment) {
+      const s = assessment.signals_summary || {};
+      signalsCardEl.style.display = "block";
+
+      const entries = Object.entries(s).filter(([key]) => key !== "score_adjustments");
+      signalsCardEl.innerHTML = `
+        <h3>Signals Summary</h3>
+        <div class="grid2">
+          ${entries.map(([k, v]) => `
+            <div class="mini">
+              <div class="label">${k.replaceAll("_", " ")}</div>
+              <div class="value">${Array.isArray(v) ? v.length : (v ?? "-")}</div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderFreshness(assessment) {
+      const f = assessment.data_freshness || {};
+      freshnessCardEl.style.display = "block";
+      freshnessCardEl.innerHTML = `
+        <h3>Data Freshness</h3>
+        <div class="fresh-grid">
+          ${Object.entries(f).map(([k, v]) => `
+            <div class="mini">
+              <div class="label">${k}</div>
+              <div class="source-pill"><span class="dot ${v || "unknown"}"></span>${v || "unknown"}</div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderIssues(assessment) {
+      issueCardEl.style.display = "block";
+      issueCardEl.innerHTML = `
+        <h3>Intelligence</h3>
+        <div style="font-size:16px;font-weight:700;margin-bottom:10px;">${assessment.primary_issue || "-"}</div>
+        <div class="muted" style="line-height:1.55;margin-bottom:16px;">${assessment.root_cause || "-"}</div>
+
+        <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Identified Risks</div>
+        <ul class="list">
+          ${(assessment.identified_risks || []).map(item => `<li>${item}</li>`).join("") || "<li>No risks returned.</li>"}
+        </ul>
+
+        <div style="font-size:13px;font-weight:700;margin:16px 0 8px;">Mitigation Strategies</div>
+        <ul class="list">
+          ${(assessment.proactive_mitigation_strategies || []).map(item => `<li>${item}</li>`).join("") || "<li>No mitigations returned.</li>"}
+        </ul>
+      `;
+    }
+
+    function clearMapLayers() {
+      [assetMarker, destMarker, routeLine].forEach(layer => {
+        if (layer) map.removeLayer(layer);
+      });
+      assetMarker = null;
+      destMarker = null;
+      routeLine = null;
+    }
+
+    function updateMap(assessment) {
+      clearMapLayers();
+
+      const asset = getAssetPosition(assessment);
+      const dest = getDestinationCoords();
+      const points = [];
+
+      if (asset && asset.lat != null && asset.lon != null) {
+        assetMarker = L.marker([asset.lat, asset.lon]).addTo(map)
+          .bindPopup(`
+            <b>${assessment.shipment_id}</b><br/>
+            Asset coordinates from backend:<br/>
+            ${asset.lat}, ${asset.lon}<br/>
+            Source: ${asset.source || "-"}
+          `);
+        points.push([asset.lat, asset.lon]);
+      }
+
+      // Destination marker is optional and uses port code lookup only.
+      // Asset marker always uses backend coordinates directly.
+      
+
+      
+
+      if (points.length) {
+        map.fitBounds(points, { padding: [40, 40], maxZoom: 7 });
+      } else {
+        map.setView([20, 70], 4);
+      }
+    }
+
+    async function loadHealth() {
+      const res = await fetch(`${API_BASE}/health`);
+      const data = await res.json();
+      renderHealth(data);
+    }
+
+    async function loadShipments() {
+      const res = await fetch(`${API_BASE}/shipments`);
+      const data = await res.json();
+      state.shipments = data.shipments || [];
+      applyFilters();
+    }
+
+    async function assess() {
+      if (!state.selected) return;
+
+      assessBtnEl.disabled = true;
+      assessBtnEl.textContent = "Assessing...";
+
+      try {
+        const res = await fetch(`${API_BASE}/assess`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: queryBoxEl.value.trim() || buildQuery(state.selected),
+            shipment_id: state.selected.shipment_id,
+            transport_mode: state.selected.transport_mode,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.detail?.detail || data?.detail?.error || `HTTP ${res.status}`);
+        }
+
+        state.assessment = data;
+        renderSummary(data);
+        renderPosition(data);
+        renderSignals(data);
+        renderFreshness(data);
+        renderIssues(data);
+        updateMap(data);
+      } catch (err) {
+        scoreCardEl.innerHTML = `<h3>Assessment Summary</h3><div class="empty" style="color:#fda4af;">${err.message}</div>`;
+      } finally {
+        assessBtnEl.disabled = false;
+        assessBtnEl.textContent = "Assess Risk";
+      }
+    }
+
+    shipmentSelectEl.addEventListener("change", () => {
+      selectShipment(shipmentSelectEl.value);
+    });
+
+    searchEl.addEventListener("input", applyFilters);
+    modeFilterEl.addEventListener("change", applyFilters);
+    assessBtnEl.addEventListener("click", assess);
+    refreshBtnEl.addEventListener("click", async () => {
+      await loadHealth();
+      await loadShipments();
+    });
+
+    (async function init() {
+      await loadHealth();
+      await loadShipments();
+    })();
+  </script>
+</body>
+</html>

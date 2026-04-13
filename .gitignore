@@ -1,0 +1,13 @@
+# Python virtual environment
+backend/.venv/
+
+# Node modules
+frontend/node_modules/
+
+# Optional (recommended)
+__pycache__/
+*.pyc
+.env
+.DS_Store
+.env
+backend/.env

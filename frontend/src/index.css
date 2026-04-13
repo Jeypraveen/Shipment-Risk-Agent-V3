@@ -1,0 +1,81 @@
+  @tailwind base;
+  @tailwind components;
+  @tailwind utilities;
+
+  @layer base {
+    :root {
+      --background: 222 20% 7%;
+      --foreground: 210 20% 92%;
+
+      --card: 222 18% 10%;
+      --card-foreground: 210 20% 92%;
+
+      --popover: 222 18% 12%;
+      --popover-foreground: 210 20% 92%;
+
+      --primary: 210 100% 56%;
+      --primary-foreground: 0 0% 100%;
+
+      --secondary: 222 16% 16%;
+      --secondary-foreground: 210 20% 85%;
+
+      --muted: 222 14% 14%;
+      --muted-foreground: 215 12% 55%;
+
+      --accent: 222 16% 18%;
+      --accent-foreground: 210 20% 92%;
+
+      --destructive: 0 72% 51%;
+      --destructive-foreground: 0 0% 100%;
+
+      --border: 222 14% 18%;
+      --input: 222 14% 18%;
+      --ring: 210 100% 56%;
+
+      --radius: 0.5rem;
+
+      --success: 142 72% 42%;
+      --success-foreground: 0 0% 100%;
+      --warning: 38 92% 50%;
+      --warning-foreground: 0 0% 0%;
+      --critical: 0 84% 40%;
+      --critical-foreground: 0 0% 100%;
+      --info: 210 100% 56%;
+      --info-foreground: 0 0% 100%;
+      --mock: 270 60% 55%;
+      --mock-foreground: 0 0% 100%;
+
+      --sidebar-background: 222 18% 10%;
+      --sidebar-foreground: 210 20% 85%;
+      --sidebar-primary: 210 100% 56%;
+      --sidebar-primary-foreground: 0 0% 100%;
+      --sidebar-accent: 222 16% 16%;
+      --sidebar-accent-foreground: 210 20% 92%;
+      --sidebar-border: 222 14% 18%;
+      --sidebar-ring: 210 100% 56%;
+    }
+  }
+
+  @layer base {
+    * {
+      @apply border-border;
+    }
+    body {
+      @apply bg-background text-foreground;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+  }
+
+  @layer utilities {
+    .risk-low { @apply text-success; }
+    .risk-medium { @apply text-warning; }
+    .risk-high { @apply text-destructive; }
+    .risk-critical { @apply text-critical; }
+
+    .freshness-live { @apply bg-success text-success-foreground; }
+    .freshness-cache { @apply bg-warning text-warning-foreground; }
+    .freshness-mock { @apply bg-mock text-mock-foreground; }
+    .freshness-ors { @apply bg-info text-info-foreground; }
+    .freshness-unknown { @apply bg-muted text-muted-foreground; }
+    .freshness-error { @apply bg-destructive text-destructive-foreground; }
+  }
