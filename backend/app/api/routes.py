@@ -11,6 +11,9 @@ Design contract:
 import asyncio
 import time
 from datetime import datetime, timezone
+from fastapi import APIRouter, HTTPException, Depends
+from app.core.auth import CurrentUser
+from app.core.rbac import require_admin
 
 from fastapi import APIRouter, HTTPException
 
@@ -847,7 +850,10 @@ async def assess_shipment(request: AssessmentRequest) -> AssessmentResponse:
 
 
 @router.post("/shipments")
-async def create_shipment(payload: ShipmentCreateRequest):
+async def create_shipment(
+    payload: ShipmentCreateRequest,
+    _user: CurrentUser = Depends(require_admin),
+):
     if not database.is_db_connected():
         raise HTTPException(
             status_code=503,

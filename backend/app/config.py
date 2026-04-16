@@ -6,10 +6,17 @@ class Settings(BaseSettings):
     APP_NAME: str = "Shipment Risk Agent"
     DEBUG: bool = False
 
-    # Supabase (primary shipment data source)
+    # Supabase
     SUPABASE_URL: str = ""
-    SUPABASE_KEY: str = ""
-    supabase_service_role_key: str = ""
+    SUPABASE_KEY: str = ""  # legacy fallback
+    SUPABASE_ANON_KEY: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    supabase_service_role_key: str = ""  # legacy fallback
+
+    # Frontend CORS
+    FRONTEND_ORIGINS: str = "http://localhost:8080"
+
+    SUPABASE_JWT_SECRET: str = ""
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379"
@@ -19,20 +26,17 @@ class Settings(BaseSettings):
     CACHE_TTL_AIS: int = 300
     CACHE_TTL_FX: int = 3600
     CACHE_TTL_DB: int = 86400
-    CACHE_TTL_CONGESTION: int = 900   # 15 min for congestion — fast-changing
+    CACHE_TTL_CONGESTION: int = 900
 
-    # Groq (LLM synthesis only — never scores)
+    # Groq
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
 
     # External signal APIs
     AISSTREAM_API_KEY: str = ""
-    ORS_API_KEY: str = ""              # OpenRouteService — road routing & traffic
-    AVIATIONSTACK_API_KEY: str = ""    # https://aviationstack.com/signup/free (100 req/month)
-
-    # Congestion APIs (all free-tier)
-    TOMTOM_API_KEY: str = ""           # https://developer.tomtom.com — 2500 req/day free
-    # FAA NAS status is unauthenticated — no key needed for US airport congestion
+    ORS_API_KEY: str = ""
+    AVIATIONSTACK_API_KEY: str = ""
+    TOMTOM_API_KEY: str = ""
 
     # ML
     MODEL_PATH: str = "ml/model.joblib"
@@ -42,6 +46,22 @@ class Settings(BaseSettings):
     CRITICAL_RISK_THRESHOLD: int = 85
 
     model_config = {"env_file": ".env"}
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.FRONTEND_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def supabase_public_key(self) -> str:
+        return self.SUPABASE_ANON_KEY or self.SUPABASE_KEY
+
+    @property
+    def supabase_admin_key(self) -> str:
+        return (
+            self.SUPABASE_SERVICE_ROLE_KEY
+            or self.supabase_service_role_key
+            or self.SUPABASE_KEY
+        )
 
 
 @lru_cache()

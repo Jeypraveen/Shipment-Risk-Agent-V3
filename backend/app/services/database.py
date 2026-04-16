@@ -26,7 +26,7 @@ def _get_supabase():
         return _supabase
 
     url = settings.SUPABASE_URL
-    key = settings.supabase_service_role_key or settings.SUPABASE_KEY
+    key = settings.supabase_admin_key
     if not url or not key:
         logger.warning("SUPABASE_URL or Supabase key not configured — database unavailable.")
         return None
