@@ -11,18 +11,24 @@ Design contract:
 import asyncio
 import time
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, Depends
-from app.core.auth import CurrentUser
-from app.core.rbac import require_admin
 
-from fastapi import APIRouter, HTTPException
+from fastapi import Header, Depends
+from app.models.schemas import AsyncAssessRequest, AssessJobResponse, AsyncAssessAcceptedResponse
+from app.core.auth import CurrentUser
+from app.core.rbac import require_authenticated_user
+
+from fastapi import APIRouter, HTTPException, Depends
+from app.models.schemas import ShipmentSensitiveInfo, ShipmentSensitiveUpsertRequest
 
 from app.models.schemas import (
     AssessmentRequest, AssessmentResponse, ErrorResponse, HealthResponse, ShipmentCreateRequest,
     LiveSignals, RoadSignals, FlightSignals,
     VesselPosition, TruckPosition, FlightPosition,
+    ShipmentPublic, ShipmentAdmin,
 )
 from app.exceptions import ShipmentNotFoundError, DatabaseUnavailableError
+from app.core.auth import CurrentUser
+from app.core.rbac import require_authenticated_user, require_admin
 from app.constants import resolve_port_name
 from app.services import parser, database
 from app.services.cache import is_cache_connected
@@ -43,6 +49,8 @@ from app.services.signals.congestion_air import fetch_airport_congestion
 from app.services.signals.congestion_sea import fetch_sea_port_congestion
 from app.config import get_settings
 from app.utils.logger import logger
+from fastapi import Header
+from app.models.schemas import AsyncAssessRequest, AssessJobResponse, AsyncAssessAcceptedResponse
 
 settings = get_settings()
 router = APIRouter()
@@ -55,6 +63,34 @@ router = APIRouter()
 def _safe_dict(value) -> dict:
     """Return value if it is a dict, else empty dict. Absorbs gather() exceptions."""
     return value if isinstance(value, dict) else {}
+
+
+def _serialize_assess_job(row: dict) -> AssessJobResponse:
+    return AssessJobResponse(
+        job_id=str(row.get("job_id")),
+        shipment_id=row.get("shipment_id"),
+        status=row.get("status"),
+        transport_mode=row.get("transport_mode"),
+        result_json=row.get("result_json"),
+        error_message=row.get("error_message"),
+        created_at=str(row.get("created_at")) if row.get("created_at") else None,
+        updated_at=str(row.get("updated_at")) if row.get("updated_at") else None,
+        idempotency_key=row.get("idempotency_key"),
+    )
+
+
+def _serialize_assess_job(row: dict) -> AssessJobResponse:
+    return AssessJobResponse(
+        job_id=str(row.get("job_id")),
+        shipment_id=row.get("shipment_id"),
+        status=row.get("status"),
+        transport_mode=row.get("transport_mode"),
+        result_json=row.get("result_json"),
+        error_message=row.get("error_message"),
+        created_at=str(row.get("created_at")) if row.get("created_at") else None,
+        updated_at=str(row.get("updated_at")) if row.get("updated_at") else None,
+        idempotency_key=row.get("idempotency_key"),
+    )
 
 
 def _count_stale(sources: list[dict], stale_markers=("cache", "error", "mock")) -> int:
@@ -89,6 +125,251 @@ async def _resolve_shipment(shipment_id: str):
     if shipment is None:
         raise ShipmentNotFoundError(shipment_id)
     return shipment
+
+@router.get("/shipments/{shipment_id}/sensitive", response_model=ShipmentSensitiveInfo)
+async def get_sensitive_shipment(
+    shipment_id: str,
+    _user: CurrentUser = Depends(require_admin),
+):
+    data = await database.get_shipment_sensitive_info(shipment_id)
+    if not data:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "SENSITIVE_INFO_NOT_FOUND",
+                "detail": f"No sensitive info found for shipment {shipment_id}.",
+            },
+        )
+    return ShipmentSensitiveInfo(**data)
+
+
+@router.post("/assess/async", response_model=AsyncAssessAcceptedResponse)
+async def assess_async(
+    payload: AsyncAssessRequest,
+    _user: CurrentUser = Depends(require_authenticated_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    shipment = await _resolve_shipment(payload.shipment_id)
+    transport_mode = shipment.transport_mode
+
+    request_payload = {
+        "shipment_id": payload.shipment_id,
+        "query": payload.query or f"Assess shipment #{payload.shipment_id}",
+        "transport_mode": transport_mode,
+    }
+
+    if idempotency_key:
+        existing = await database.get_idempotency_record(
+            idempotency_key=idempotency_key,
+            endpoint="/assess/async",
+            user_id=_user.id,
+        )
+        if existing and existing.get("job_id"):
+            existing_job = await database.get_assess_job(existing["job_id"])
+            if existing_job:
+                return AsyncAssessAcceptedResponse(
+                    message="Existing job reused for this idempotency key.",
+                    job=_serialize_assess_job(existing_job),
+                    reused_existing=True,
+                )
+
+    job = await database.create_assess_job(
+        shipment_id=payload.shipment_id,
+        requested_by=_user.id,
+        transport_mode=transport_mode,
+        request_payload=request_payload,
+        idempotency_key=idempotency_key,
+    )
+
+    if not job:
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "JOB_CREATE_FAILED", "detail": "Unable to create assess job."},
+        )
+
+    if idempotency_key:
+        await database.create_idempotency_record(
+            idempotency_key=idempotency_key,
+            endpoint="/assess/async",
+            user_id=_user.id,
+            request_payload=request_payload,
+            job_id=job["job_id"],
+        )
+
+    return AsyncAssessAcceptedResponse(
+        message="Assess job queued successfully.",
+        job=_serialize_assess_job(job),
+        reused_existing=False,
+    )
+
+@router.post("/assess/async", response_model=AsyncAssessAcceptedResponse)
+async def assess_async(
+    payload: AsyncAssessRequest,
+    _user: CurrentUser = Depends(require_authenticated_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    shipment = await _resolve_shipment(payload.shipment_id)
+    transport_mode = shipment.transport_mode
+
+    request_payload = {
+        "shipment_id": payload.shipment_id,
+        "query": payload.query or f"Assess shipment #{payload.shipment_id}",
+        "transport_mode": transport_mode,
+    }
+
+    if idempotency_key:
+        existing = await database.get_idempotency_record(
+            idempotency_key=idempotency_key,
+            endpoint="/assess/async",
+            user_id=_user.id,
+        )
+        if existing and existing.get("job_id"):
+            existing_job = await database.get_assess_job(existing["job_id"])
+            if existing_job:
+                return AsyncAssessAcceptedResponse(
+                    message="Existing job reused for this idempotency key.",
+                    job=_serialize_assess_job(existing_job),
+                    reused_existing=True,
+                )
+
+    job = await database.create_assess_job(
+        shipment_id=payload.shipment_id,
+        requested_by=_user.id,
+        transport_mode=transport_mode,
+        request_payload=request_payload,
+        idempotency_key=idempotency_key,
+    )
+
+    if not job:
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "JOB_CREATE_FAILED", "detail": "Unable to create assess job."},
+        )
+
+    if idempotency_key:
+        await database.create_idempotency_record(
+            idempotency_key=idempotency_key,
+            endpoint="/assess/async",
+            user_id=_user.id,
+            request_payload=request_payload,
+            job_id=job["job_id"],
+        )
+
+    from app.workers.assess_worker import process_assess_job
+    process_assess_job.send(str(job["job_id"]))
+
+    return AsyncAssessAcceptedResponse(
+        message="Assess job queued successfully.",
+        job=_serialize_assess_job(job),
+        reused_existing=False,
+    )
+
+
+
+@router.get("/jobs/{job_id}", response_model=AssessJobResponse)
+async def get_job_status(
+    job_id: str,
+    _user: CurrentUser = Depends(require_authenticated_user),
+):
+    job = await database.get_assess_job(job_id)
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "JOB_NOT_FOUND", "detail": f"No job found for {job_id}."},
+        )
+
+    is_admin = (_user.role or "").lower() == "admin"
+    if not is_admin and str(job.get("requested_by") or "") != _user.id:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "JOB_ACCESS_DENIED", "detail": "You cannot access this job."},
+        )
+
+    return _serialize_assess_job(job)
+
+
+@router.get("/jobs/{job_id}", response_model=AssessJobResponse)
+async def get_job_status(
+    job_id: str,
+    _user: CurrentUser = Depends(require_authenticated_user),
+):
+    job = await database.get_assess_job(job_id)
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "JOB_NOT_FOUND", "detail": f"No job found for {job_id}."},
+        )
+
+    return _serialize_assess_job(job)
+
+
+@router.put("/shipments/{shipment_id}/sensitive", response_model=ShipmentSensitiveInfo)
+async def put_sensitive_shipment(
+    shipment_id: str,
+    payload: ShipmentSensitiveUpsertRequest,
+    _user: CurrentUser = Depends(require_admin),
+):
+    payload = payload.model_copy(update={"shipment_id": shipment_id})
+
+    saved = await database.upsert_shipment_sensitive_info(payload)
+    if not saved:
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "SENSITIVE_INFO_SAVE_FAILED",
+                "detail": f"Unable to save sensitive info for shipment {shipment_id}.",
+            },
+        )
+
+    return ShipmentSensitiveInfo(**saved)
+
+
+def _to_public_shipment(row: dict) -> ShipmentPublic:
+    return ShipmentPublic(
+        shipment_id=row.get("shipment_id"),
+        transport_mode=row.get("transport_mode"),
+        cargo_type=row.get("cargo_type"),
+        carrier_name=row.get("carrier_name"),
+        origin_port=row.get("origin_port"),
+        destination_port=row.get("destination_port"),
+        origin_airport=row.get("origin_airport"),
+        destination_airport=row.get("destination_airport"),
+        origin_lat=row.get("origin_lat"),
+        origin_lon=row.get("origin_lon"),
+        destination_lat=row.get("destination_lat"),
+        destination_lon=row.get("destination_lon"),
+        historical_avg_transit_days=row.get("historical_avg_transit_days"),
+        route_delay_p95=row.get("route_delay_p95"),
+        carrier_reliability_index=row.get("carrier_reliability_index"),
+    )
+
+
+def _to_admin_shipment(row: dict) -> ShipmentAdmin:
+    return ShipmentAdmin(
+        **_to_public_shipment(row).model_dump(),
+        cargo_value_usd=row.get("cargo_value_usd"),
+        temp_controlled=row.get("temp_controlled"),
+        hazmat_class=row.get("hazmat_class"),
+        estimated_arrival=str(row.get("estimated_arrival")) if row.get("estimated_arrival") else None,
+        vessel_imo=row.get("vessel_imo"),
+        vessel_mmsi=row.get("vessel_mmsi"),
+        vessel_name=row.get("vessel_name"),
+        vessel_size_teu=row.get("vessel_size_teu"),
+        vessel_current_lat=row.get("vessel_current_lat"),
+        vessel_current_lon=row.get("vessel_current_lon"),
+        truck_current_lat=row.get("truck_current_lat"),
+        truck_current_lon=row.get("truck_current_lon"),
+        truck_speed_kmh=row.get("truck_speed_kmh"),
+        truck_heading=row.get("truck_heading"),
+        flight_number=row.get("flight_number"),
+        airline=row.get("airline"),
+        flight_current_lat=row.get("flight_current_lat"),
+        flight_current_lon=row.get("flight_current_lon"),
+        flight_altitude_m=row.get("flight_altitude_m"),
+        flight_velocity_mps=row.get("flight_velocity_mps"),
+        flight_heading=row.get("flight_heading"),
+        device_id=row.get("device_id"),
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -796,7 +1077,10 @@ async def _safe_route(
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.post("/assess", response_model=AssessmentResponse)
-async def assess_shipment(request: AssessmentRequest) -> AssessmentResponse:
+async def assess_shipment(
+    request: AssessmentRequest,
+    _user: CurrentUser = Depends(require_authenticated_user),
+) -> AssessmentResponse:
     t_start = time.monotonic()
     mode = (request.transport_mode or "sea").lower().strip()
     log = logger.bind(query=request.query[:80], mode=mode)
@@ -870,14 +1154,24 @@ async def create_shipment(
 
 
 @router.get("/shipments")
-async def list_shipments():
+async def list_shipments(
+    user: CurrentUser = Depends(require_authenticated_user),
+):
     if not database.is_db_connected():
         raise HTTPException(
             status_code=503,
             detail={"error": "DATABASE_UNAVAILABLE", "detail": "Supabase connection is not configured."},
         )
+
     shipments = await database.list_shipments()
-    return {"shipments": shipments, "count": len(shipments)}
+    is_admin = (user.role or "").lower() == "admin"
+
+    if is_admin:
+        safe_rows = [_to_admin_shipment(row).model_dump() for row in shipments]
+    else:
+        safe_rows = [_to_public_shipment(row).model_dump() for row in shipments]
+
+    return {"shipments": safe_rows, "count": len(safe_rows)}
 
 
 @router.get("/health", response_model=HealthResponse)

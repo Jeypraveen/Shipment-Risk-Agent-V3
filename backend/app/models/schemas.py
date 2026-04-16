@@ -1,6 +1,10 @@
 from enum import Enum
 from typing import Optional, List, Any
 from pydantic import BaseModel
+from typing import Optional, Literal
+from pydantic import BaseModel
+from typing import Optional, Any
+from pydantic import BaseModel, Field
 
 
 class RiskLevel(str, Enum):
@@ -92,6 +96,8 @@ class ShipmentData(BaseModel):
     historical_avg_transit_days: Optional[float] = None
     route_delay_p95: Optional[float] = None
 
+    
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Request / Response
@@ -151,6 +157,53 @@ class ShipmentCreateRequest(BaseModel):
     estimated_arrival: Optional[str] = None
 
 
+
+RoleLiteral = Literal["general_user", "admin"]
+
+
+class ShipmentPublic(BaseModel):
+    shipment_id: str
+    transport_mode: str
+    cargo_type: Optional[str] = None
+    carrier_name: Optional[str] = None
+    origin_port: Optional[str] = None
+    destination_port: Optional[str] = None
+    origin_airport: Optional[str] = None
+    destination_airport: Optional[str] = None
+    origin_lat: Optional[float] = None
+    origin_lon: Optional[float] = None
+    destination_lat: Optional[float] = None
+    destination_lon: Optional[float] = None
+    historical_avg_transit_days: Optional[float] = None
+    route_delay_p95: Optional[float] = None
+    carrier_reliability_index: Optional[float] = None
+
+
+class ShipmentAdmin(ShipmentPublic):
+    cargo_value_usd: Optional[float] = None
+    temp_controlled: Optional[bool] = None
+    hazmat_class: Optional[str] = None
+    estimated_arrival: Optional[str] = None
+    vessel_imo: Optional[str] = None
+    vessel_mmsi: Optional[str] = None
+    vessel_name: Optional[str] = None
+    vessel_size_teu: Optional[int] = None
+    vessel_current_lat: Optional[float] = None
+    vessel_current_lon: Optional[float] = None
+    truck_current_lat: Optional[float] = None
+    truck_current_lon: Optional[float] = None
+    truck_speed_kmh: Optional[float] = None
+    truck_heading: Optional[float] = None
+    flight_number: Optional[str] = None
+    airline: Optional[str] = None
+    flight_current_lat: Optional[float] = None
+    flight_current_lon: Optional[float] = None
+    flight_altitude_m: Optional[float] = None
+    flight_velocity_mps: Optional[float] = None
+    flight_heading: Optional[float] = None
+    device_id: Optional[str] = None
+
+
 class ParsedRequest(BaseModel):
     shipment_id: Optional[str] = None
     destination_port: Optional[str] = None
@@ -179,6 +232,9 @@ class ScoringResult(BaseModel):
     confidence: str
     adjustments: List[str] = []
     sub_scores: Optional[SubScores] = None
+
+
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -408,6 +464,53 @@ class ErrorResponse(BaseModel):
     detail: str
     shipment_id: Optional[str] = None
     suggestion: Optional[str] = None
+    
+class ShipmentSensitiveInfo(BaseModel):
+    shipment_id: str
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    billing_address: Optional[str] = None
+    consignee_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    customer_notes: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class ShipmentSensitiveUpsertRequest(BaseModel):
+    shipment_id: str
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    billing_address: Optional[str] = None
+    consignee_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    customer_notes: Optional[str] = None
+
+
+
+
+class AsyncAssessRequest(BaseModel):
+    shipment_id: str
+    query: Optional[str] = None
+
+
+class AssessJobResponse(BaseModel):
+    job_id: str
+    shipment_id: str
+    status: str
+    transport_mode: Optional[str] = None
+    result_json: Optional[dict[str, Any]] = None
+    error_message: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    idempotency_key: Optional[str] = None
+
+
+class AsyncAssessAcceptedResponse(BaseModel):
+    message: str
+    job: AssessJobResponse
+    reused_existing: bool = False
 
 
 class HealthResponse(BaseModel):

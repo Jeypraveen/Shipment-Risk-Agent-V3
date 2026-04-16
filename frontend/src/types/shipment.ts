@@ -7,19 +7,52 @@ export interface HealthResponse {
 
 export interface Shipment {
   shipment_id: string;
-  transport_mode: "sea" | "road" | "air";
-  origin_port: string | null;
-  destination_port: string | null;
-  destination_airport: string | null;
-  cargo_type: string | null;
-  carrier_name: string | null;
-  flight_number: string | null;
-  airline: string | null;
-  cargo_value_usd: number | null;
+  transport_mode: "sea" | "road" | "air" | string;
+
+  cargo_type?: string | null;
+  carrier_name?: string | null;
+
+  origin_port?: string | null;
+  destination_port?: string | null;
+  origin_airport?: string | null;
+  destination_airport?: string | null;
+
   origin_lat?: number | null;
   origin_lon?: number | null;
   destination_lat?: number | null;
   destination_lon?: number | null;
+
+  historical_avg_transit_days?: number | null;
+  route_delay_p95?: number | null;
+  carrier_reliability_index?: number | null;
+
+  // admin-visible optional fields
+  cargo_value_usd?: number | null;
+  temp_controlled?: boolean | null;
+  hazmat_class?: string | null;
+  estimated_arrival?: string | null;
+
+  vessel_imo?: string | null;
+  vessel_mmsi?: string | null;
+  vessel_name?: string | null;
+  vessel_size_teu?: number | null;
+  vessel_current_lat?: number | null;
+  vessel_current_lon?: number | null;
+
+  truck_current_lat?: number | null;
+  truck_current_lon?: number | null;
+  truck_speed_kmh?: number | null;
+  truck_heading?: number | null;
+
+  flight_number?: string | null;
+  airline?: string | null;
+  flight_current_lat?: number | null;
+  flight_current_lon?: number | null;
+  flight_altitude_m?: number | null;
+  flight_velocity_mps?: number | null;
+  flight_heading?: number | null;
+
+  device_id?: string | null;
 }
 
 export interface ShipmentsResponse {
@@ -164,6 +197,79 @@ export interface CreateShipmentRequest {
   flight_altitude_m?: number | null;
   flight_velocity_mps?: number | null;
   flight_heading?: number | null;
+}
+
+export interface ShipmentSensitiveInfo {
+  shipment_id: string;
+  contact_name?: string;
+  contact_email?: string;
+  contact_phone?: string;
+  billing_address?: string;
+  consignee_name?: string;
+  driver_phone?: string;
+  customer_notes?: string;
+  updated_at?: string;
+}
+
+export interface ShipmentSensitiveUpsertRequest {
+  shipment_id: string;
+  contact_name?: string;
+  contact_email?: string;
+  contact_phone?: string;
+  billing_address?: string;
+  consignee_name?: string;
+  driver_phone?: string;
+  customer_notes?: string;
+}
+
+export interface AsyncAssessRequest {
+  shipment_id: string;
+  query?: string;
+}
+
+export interface AssessJobResponse {
+  job_id: string;
+  shipment_id: string;
+  status: "queued" | "processing" | "completed" | "failed" | string;
+  transport_mode?: string;
+  result_json?: Record<string, unknown>;
+  error_message?: string;
+  created_at?: string;
+  updated_at?: string;
+  idempotency_key?: string;
+}
+
+
+
+export interface AsyncAssessRequest {
+  shipment_id: string;
+  query?: string;
+}
+
+export interface AssessJobResponse {
+  job_id: string;
+  shipment_id: string;
+  status: "queued" | "processing" | "completed" | "failed" | string;
+  transport_mode?: string;
+  result_json?: Record<string, unknown>;
+  error_message?: string;
+  created_at?: string;
+  updated_at?: string;
+  idempotency_key?: string;
+}
+
+export interface AsyncAssessAcceptedResponse {
+  message: string;
+  job: AssessJobResponse;
+  reused_existing: boolean;
+}
+
+
+
+export interface AsyncAssessAcceptedResponse {
+  message: string;
+  job: AssessJobResponse;
+  reused_existing: boolean;
 }
 
 export interface CreateShipmentResponse {

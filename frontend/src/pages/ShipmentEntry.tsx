@@ -1,8 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { Navigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createShipment } from "@/lib/api";
 import type { CreateShipmentRequest } from "@/types/shipment";
 import TopBar from "@/components/TopBar";
+import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,6 +72,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export default function ShipmentEntry() {
   const queryClient = useQueryClient();
+  const { profile, loading } = useAuth();
   const [form, setForm] = useState<FormState>(baseState);
 
   const modeMeta = useMemo(() => ({
@@ -77,6 +80,14 @@ export default function ShipmentEntry() {
     road: { icon: <Truck className="h-4 w-4" />, label: "Road" },
     air: { icon: <Plane className="h-4 w-4" />, label: "Air" },
   }), []);
+
+  if (loading) {
+    return <div className="p-6 text-sm text-muted-foreground">Checking access…</div>;
+  }
+
+  if ((profile?.role || "").toLowerCase() !== "admin") {
+    return <Navigate to="/" replace />;
+  }
 
   const mutation = useMutation({
     mutationFn: createShipment,

@@ -18,6 +18,9 @@ class Settings(BaseSettings):
 
     SUPABASE_JWT_SECRET: str = ""
 
+    PII_ENCRYPTION_KEY: str = ""
+    DRAMATIQ_NAMESPACE: str = "shipment-risk-agent"
+
     # Redis
     REDIS_URL: str = "redis://localhost:6379"
     CACHE_TTL_WEATHER: int = 1800

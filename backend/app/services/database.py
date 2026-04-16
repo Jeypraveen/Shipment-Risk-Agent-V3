@@ -16,6 +16,15 @@ from app.models.schemas import CargoType, ShipmentCreateRequest, ShipmentData
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+from app.config import get_settings
+from app.models.schemas import ShipmentSensitiveUpsertRequest
+
+import hashlib
+import json
+import uuid
+from datetime import datetime, timezone
+
+
 
 _supabase = None
 
@@ -39,6 +48,10 @@ def _get_supabase():
         logger.error("Failed to initialise Supabase client: %s", exc)
 
     return _supabase
+
+def _stable_request_hash(payload: dict) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _normalize_row(raw: dict) -> dict:
@@ -100,6 +113,275 @@ async def get_shipment(shipment_id: str) -> Optional[ShipmentData]:
     except Exception as exc:
         logger.error("Supabase error fetching shipment '%s': %s", shipment_id, exc)
         return None
+
+
+async def get_assess_job(job_id: str) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    result = (
+        supabase.table("assess_jobs")
+        .select("*")
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def get_idempotency_record(
+    idempotency_key: str,
+    endpoint: str,
+    user_id: str | None,
+) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    query = (
+        supabase.table("idempotency_records")
+        .select("*")
+        .eq("idempotency_key", idempotency_key)
+        .eq("endpoint", endpoint)
+    )
+
+    if user_id:
+        query = query.eq("user_id", user_id)
+    else:
+        query = query.is_("user_id", "null")
+
+    result = query.execute()
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def create_assess_job(
+    shipment_id: str,
+    requested_by: str | None,
+    transport_mode: str | None,
+    request_payload: dict,
+    idempotency_key: str | None,
+) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    job_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    payload = {
+        "job_id": job_id,
+        "shipment_id": shipment_id,
+        "requested_by": requested_by,
+        "transport_mode": transport_mode,
+        "status": "queued",
+        "request_payload": request_payload,
+        "result_json": None,
+        "error_message": None,
+        "idempotency_key": idempotency_key,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+    result = supabase.table("assess_jobs").insert(payload).execute()
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def create_idempotency_record(
+    idempotency_key: str,
+    endpoint: str,
+    user_id: str | None,
+    request_payload: dict,
+    job_id: str,
+) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    payload = {
+        "idempotency_key": idempotency_key,
+        "endpoint": endpoint,
+        "user_id": user_id,
+        "request_hash": _stable_request_hash(request_payload),
+        "job_id": job_id,
+        "status": "processing",
+        "response_json": None,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+    result = supabase.table("idempotency_records").insert(payload).execute()
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def mark_assess_job_completed(job_id: str, result_json: dict) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    result = (
+        supabase.table("assess_jobs")
+        .update(
+            {
+                "status": "completed",
+                "result_json": result_json,
+                "error_message": None,
+                "updated_at": now_iso,
+            }
+        )
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def mark_assess_job_failed(job_id: str, error_message: str) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    result = (
+        supabase.table("assess_jobs")
+        .update(
+            {
+                "status": "failed",
+                "error_message": error_message,
+                "updated_at": now_iso,
+            }
+        )
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def mark_idempotency_completed(job_id: str, response_json: dict) -> None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    (
+        supabase.table("idempotency_records")
+        .update(
+            {
+                "status": "completed",
+                "response_json": response_json,
+                "updated_at": now_iso,
+            }
+        )
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+
+async def mark_idempotency_failed(job_id: str, response_json: dict | None = None) -> None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    (
+        supabase.table("idempotency_records")
+        .update(
+            {
+                "status": "failed",
+                "response_json": response_json,
+                "updated_at": now_iso,
+            }
+        )
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+async def mark_assess_job_processing(job_id: str) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    result = (
+        supabase.table("assess_jobs")
+        .update(
+            {
+                "status": "processing",
+                "updated_at": now_iso,
+            }
+        )
+        .eq("job_id", job_id)
+        .execute()
+    )
+
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+
+async def get_shipment_sensitive_info(shipment_id: str) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    if not settings.PII_ENCRYPTION_KEY:
+        logger.warning("PII_ENCRYPTION_KEY not configured.")
+        return None
+
+    result = supabase.rpc(
+        "get_shipment_sensitive_info",
+        {
+            "p_shipment_id": shipment_id,
+            "p_key": settings.PII_ENCRYPTION_KEY,
+        },
+    ).execute()
+
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+async def upsert_shipment_sensitive_info(
+    payload: ShipmentSensitiveUpsertRequest,
+) -> dict | None:
+    supabase = _get_supabase()
+    if supabase is None:
+        return None
+
+    if not settings.PII_ENCRYPTION_KEY:
+        logger.warning("PII_ENCRYPTION_KEY not configured.")
+        return None
+
+    supabase.rpc(
+        "upsert_shipment_sensitive_info",
+        {
+            "p_shipment_id": payload.shipment_id,
+            "p_contact_name": payload.contact_name,
+            "p_contact_email": payload.contact_email,
+            "p_contact_phone": payload.contact_phone,
+            "p_billing_address": payload.billing_address,
+            "p_consignee_name": payload.consignee_name,
+            "p_driver_phone": payload.driver_phone,
+            "p_customer_notes": payload.customer_notes,
+            "p_key": settings.PII_ENCRYPTION_KEY,
+        },
+    ).execute()
+
+    return await get_shipment_sensitive_info(payload.shipment_id)
 
 
 async def list_shipments() -> list[dict]:
