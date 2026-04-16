@@ -1,41 +1,42 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
-import { useAuth } from "@/hooks/useAuth";
 
 export default function AuthCallback() {
-  const navigate = useNavigate();
-  const { refreshProfile } = useAuth();
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const run = async () => {
+    const finishLogin = async () => {
       try {
-        // Important for OAuth redirect flows
-        const { data, error } = await supabase.auth.exchangeCodeForSession(
-          window.location.href
-        );
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get("code");
 
-        if (error) {
-          setError(error.message);
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) {
+            setError(error.message);
+            return;
+          }
+        }
+
+        // Double-check session exists
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session) {
+          setError("Google login completed, but no active session was found.");
           return;
         }
 
-        // In some cases session is already available, this still keeps things synced
-        if (data.session || (await supabase.auth.getSession()).data.session) {
-          await refreshProfile();
-          navigate("/", { replace: true });
-          return;
-        }
-
-        setError("No active session found after Google login.");
+        // Full reload makes sure AuthProvider/NavTabs pick up the session cleanly
+        window.location.replace("/");
       } catch (err) {
         setError(err instanceof Error ? err.message : "OAuth callback failed.");
       }
     };
 
-    run();
-  }, [navigate, refreshProfile]);
+    finishLogin();
+  }, []);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
