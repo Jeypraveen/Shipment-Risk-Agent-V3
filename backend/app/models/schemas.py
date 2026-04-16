@@ -404,6 +404,11 @@ class AssessmentResponse(BaseModel):
     score_confidence: str
     base_ml_score: int
 
+    rerouting_label: Optional[str] = None
+    rerouting_active: Optional[bool] = None
+    road_support_agencies: Optional[List[dict]] = None
+    incident_type: Optional[str] = None
+
     # ── Sub-scores (transparent breakdown) ────────────────────────────────────
     weather_risk: float = 0.0
     news_risk: float = 0.0
@@ -432,6 +437,10 @@ class AssessmentResponse(BaseModel):
     route_distance_km: Optional[float] = None
     estimated_travel_time: Optional[str] = None
     alternate_route_note: Optional[str] = None
+    route_points: Optional[List[List[float]]] = None
+    reroute_route_points: Optional[List[List[float]]] = None
+    rerouting_active: Optional[bool] = None
+    rerouting_label: Optional[str] = None
 
     # ── Road mode ETA (from current position) ─────────────────────────────────
     road_remaining_distance_km: Optional[float] = None
@@ -456,6 +465,15 @@ class AssessmentResponse(BaseModel):
     data_sources_used: Optional[List[str]] = None
     pipeline_latency_ms: Optional[int] = None
     parse_warning: Optional[str] = None
+
+class RoadSupportAgency(BaseModel):
+    agency_name: str
+    service_type: Optional[str] = None
+    contact_person: Optional[str] = None
+    contact_number: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    distance_km: Optional[float] = None
 
 
 class ErrorResponse(BaseModel):
@@ -505,6 +523,39 @@ class AssessJobResponse(BaseModel):
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     idempotency_key: Optional[str] = None
+
+class RoadSignals(BaseModel):
+    """Road mode signals."""
+    traffic_congestion_level: float = 0
+    congestion_delay_hours: float = 0
+    traffic_risk_score: float = 0
+    travel_time_ratio: float = 1.0
+    incident_count: int = 0
+    congestion_data_source: str = "mock"
+
+    road_closure_detected: bool = False
+    road_block_risk_score: float = 0
+    closure_mentions: int = 0
+
+    accident_mentions: int = 0
+    accident_risk_score: float = 0
+
+    max_wind_speed_kmh: float = 0
+    precipitation_mm: float = 0
+    fog_probability: float = 0
+    ice_risk: bool = False
+    heatwave: bool = False
+
+    truck_position: Optional[TruckPosition] = None
+
+    incident_type: Optional[str] = None
+    incident_title: Optional[str] = None
+    incident_note: Optional[str] = None
+    reroute_required: bool = False
+    nearby_agency_count: int = 0
+
+    stale_sources: int = 0
+    freshness_map: dict = {}
 
 
 class AsyncAssessAcceptedResponse(BaseModel):

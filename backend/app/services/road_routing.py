@@ -1,5 +1,6 @@
 import math
 import httpx
+from typing import List, Optional
 from app.config import get_settings
 from app.services.cache import cache_get, cache_set
 
@@ -23,29 +24,98 @@ def _format_duration(hours: float) -> str:
     return f"{h}h {m:02d}m"
 
 
-async def _call_ors(origin_lat, origin_lon, dest_lat, dest_lon,
-                    avoid_polygons=None) -> dict | None:
-    """Single ORS directions call. Returns raw summary or None on failure."""
+def _decode_polyline(encoded: str, precision: int = 5) -> list[list[float]]:
+    coordinates: list[list[float]] = []
+    index = lat = lng = 0
+    factor = 10 ** precision
+
+    while index < len(encoded):
+        result = shift = 0
+        while True:
+            b = ord(encoded[index]) - 63
+            index += 1
+            result |= (b & 0x1F) << shift
+            shift += 5
+            if b < 0x20:
+                break
+        lat += ~(result >> 1) if result & 1 else (result >> 1)
+
+        result = shift = 0
+        while True:
+            b = ord(encoded[index]) - 63
+            index += 1
+            result |= (b & 0x1F) << shift
+            shift += 5
+            if b < 0x20:
+                break
+        lng += ~(result >> 1) if result & 1 else (result >> 1)
+
+        coordinates.append([lat / factor, lng / factor])
+
+    return coordinates
+
+
+def _fallback_curve_points(origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float, bend: float = 0.18) -> list[list[float]]:
+    mid_lat = (origin_lat + dest_lat) / 2
+    mid_lon = (origin_lon + dest_lon) / 2
+    dlat = dest_lat - origin_lat
+    dlon = dest_lon - origin_lon
+    ctrl_lat = mid_lat + (dlon * bend)
+    ctrl_lon = mid_lon - (dlat * bend)
+
+    pts: list[list[float]] = []
+    for i in range(21):
+        t = i / 20
+        lat = (1 - t) * (1 - t) * origin_lat + 2 * (1 - t) * t * ctrl_lat + t * t * dest_lat
+        lon = (1 - t) * (1 - t) * origin_lon + 2 * (1 - t) * t * ctrl_lon + t * t * dest_lon
+        pts.append([lat, lon])
+    return pts
+
+
+def _offset_midpoint(origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float, offset_scale: float = 0.22) -> tuple[float, float]:
+    mid_lat = (origin_lat + dest_lat) / 2
+    mid_lon = (origin_lon + dest_lon) / 2
+    dlat = dest_lat - origin_lat
+    dlon = dest_lon - origin_lon
+    return mid_lat + (dlon * offset_scale), mid_lon - (dlat * offset_scale)
+
+
+async def _call_ors(origin_lat, origin_lon, dest_lat, dest_lon, via_points: Optional[list[list[float]]] = None) -> dict | None:
     if not settings.ORS_API_KEY:
         return None
+
+    coordinates = [[origin_lon, origin_lat]]
+    for vp in via_points or []:
+        coordinates.append(vp)
+    coordinates.append([dest_lon, dest_lat])
+
     body = {
-        "coordinates": [[origin_lon, origin_lat], [dest_lon, dest_lat]],
+        "coordinates": coordinates,
         "units": "km",
+        "instructions": False,
+        "preference": "recommended",
     }
-    if avoid_polygons:
-        body["options"] = {"avoid_polygons": avoid_polygons}
+
     try:
         async with httpx.AsyncClient(timeout=30.0, verify=False) as client:
             resp = await client.post(
                 ORS_DIRECTIONS,
                 headers={
                     "Authorization": settings.ORS_API_KEY,
-                    "Content-Type":  "application/json",
+                    "Content-Type": "application/json",
                 },
                 json=body,
             )
             resp.raise_for_status()
-            return resp.json()["routes"][0]["summary"]
+            route = resp.json()["routes"][0]
+            summary = route.get("summary", {})
+            geometry = route.get("geometry")
+            points = _decode_polyline(geometry) if geometry else []
+            return {
+                "distance_km": round(summary.get("distance", 0.0), 1),
+                "duration_h": summary.get("duration", 0.0) / 3600 if summary.get("duration") else 0.0,
+                "route_points": points,
+            }
     except Exception:
         return None
 
@@ -58,45 +128,22 @@ async def get_road_route_from_current(
     accident_mentions: int = 0,
     road_closure_detected: bool = False,
 ) -> dict:
-    """
-    Calculate remaining distance and ETA from CURRENT truck position to destination.
-    Incorporates traffic and accident delays into ETA.
-
-    Output keys:
-      remaining_distance_km          float
-      estimated_arrival_hours        float
-      estimated_arrival_formatted    str (e.g. "2h 30m")
-      delay_buffer_hours             float
-      _source                        str
-    """
-    # Calculate distance from current position to destination
     straight_km = _haversine_km(current_lat, current_lon, dest_lat, dest_lon)
-    remaining_km = round(straight_km * 1.3, 1)  # +30% for actual road distance
-
-    # Base travel time at average speed
+    remaining_km = round(straight_km * 1.3, 1)
     base_hours = remaining_km / AVG_TRUCK_SPEED_KMH
-
-    # Add traffic and event delays
     delay_hours = congestion_delay_hours
 
-    # Accident delay buffer: 0.5h per accident mention
     if accident_mentions > 0:
         delay_hours += min(accident_mentions * 0.5, 2.0)
-
-    # Road closure adds 1-2h delay
     if road_closure_detected:
         delay_hours += 1.5
 
-    # Severe congestion multiplier (reduce speed)
     if traffic_congestion_level > 0.8:
-        speed_reduction = 1.4  # 40% slower
-        base_hours *= speed_reduction
+        base_hours *= 1.4
     elif traffic_congestion_level > 0.5:
-        speed_reduction = 1.2  # 20% slower
-        base_hours *= speed_reduction
+        base_hours *= 1.2
     elif traffic_congestion_level > 0.3:
-        speed_reduction = 1.1  # 10% slower
-        base_hours *= speed_reduction
+        base_hours *= 1.1
 
     total_hours = base_hours + delay_hours
 
@@ -111,81 +158,69 @@ async def get_road_route_from_current(
 
 async def get_road_route(
     origin_lat: float, origin_lon: float,
-    dest_lat: float,   dest_lon: float,
+    dest_lat: float, dest_lon: float,
     closure_detected: bool = False,
+    high_congestion: bool = False,
 ) -> dict:
-    """
-    Returns primary route + optional alternate route when closure_detected=True.
-
-    Output keys:
-      route_distance_km       float
-      estimated_travel_time   str
-      alternate_route_note    str | None  — populated when closure detected
-      _source                 str
-    """
-    cache_key = f"route:{origin_lat:.2f}:{origin_lon:.2f}:{dest_lat:.2f}:{dest_lon:.2f}"
+    cache_key = f"route:{origin_lat:.2f}:{origin_lon:.2f}:{dest_lat:.2f}:{dest_lon:.2f}:closure={closure_detected}:cong={high_congestion}"
     cached = await cache_get(cache_key)
-    if cached and not closure_detected:
-        return {**cached, "_source": "cache"}
+    if cached:
+        return {**cached, "_source": cached.get("_source", "cache")}
 
+    rerouting_active = closure_detected or high_congestion
+    rerouting_label = None
     alternate_note = None
 
-    # ── Primary route ─────────────────────────────────────────────────────────
-    summary = await _call_ors(origin_lat, origin_lon, dest_lat, dest_lon)
+    primary = await _call_ors(origin_lat, origin_lon, dest_lat, dest_lon)
 
-    if summary:
-        dist_km = round(summary["distance"], 1)
-        dur_h   = summary["duration"] / 3600
+    if primary:
+        dist_km = primary["distance_km"]
+        dur_h = primary["duration_h"]
+        route_points = primary.get("route_points") or []
+    else:
+        straight_km = _haversine_km(origin_lat, origin_lon, dest_lat, dest_lon)
+        dist_km = round(straight_km * 1.3, 1)
+        dur_h = dist_km / AVG_TRUCK_SPEED_KMH
+        route_points = _fallback_curve_points(origin_lat, origin_lon, dest_lat, dest_lon, bend=0.08)
 
-        # ── Alternate route (when closure detected) ───────────────────────────
-        if closure_detected:
-            # Midpoint slightly offset as a waypoint to force ORS onto a different road
-            mid_lat = (origin_lat + dest_lat) / 2 + 0.3
-            mid_lon = (origin_lon + dest_lon) / 2 + 0.3
-            alt_summary = await _call_ors(origin_lat, origin_lon, dest_lat, dest_lon)
-            if alt_summary:
-                alt_km  = round(alt_summary["distance"], 1)
-                alt_h   = alt_summary["duration"] / 3600
-                extra_h = round(alt_h - dur_h, 1)
-                extra   = f"+{extra_h:.1f}h" if extra_h > 0 else "similar time"
-                alternate_note = (
-                    f"Alternate route available via secondary roads: "
-                    f"{alt_km:.0f} km ({_format_duration(alt_h)}, {extra} vs primary)"
-                )
-            else:
-                alternate_note = (
-                    "Road closure detected on primary route. "
-                    "Alternate route data unavailable — expect delays of 1–3h. "
-                    "Check navigation app for real-time rerouting."
-                )
+    reroute_points: list[list[float]] = []
 
-        result = {
-            "route_distance_km":     dist_km,
-            "estimated_travel_time": _format_duration(dur_h),
-            "alternate_route_note":  alternate_note,
-            "_source": "ors",
-        }
-        await cache_set(cache_key, result, 86400)
-        return result
-
-    # ── Haversine fallback ────────────────────────────────────────────────────
-    straight_km = _haversine_km(origin_lat, origin_lon, dest_lat, dest_lon)
-    road_km     = round(straight_km * 1.3, 1)
-    dur_h       = road_km / AVG_TRUCK_SPEED_KMH
-
-    if closure_detected:
-        extra_km   = round(road_km * 0.15, 1)   # 15% longer via alternate
-        alternate_note = (
-            f"Road closure detected. Estimated alternate adds ~{extra_km:.0f} km "
-            f"(+{_format_duration(extra_km / AVG_TRUCK_SPEED_KMH)}). "
-            "Use navigation app for exact rerouting."
+    if rerouting_active:
+        waypoint_lat, waypoint_lon = _offset_midpoint(origin_lat, origin_lon, dest_lat, dest_lon)
+        alternate = await _call_ors(
+            origin_lat,
+            origin_lon,
+            dest_lat,
+            dest_lon,
+            via_points=[[waypoint_lon, waypoint_lat]],
         )
+        if alternate:
+            reroute_points = alternate.get("route_points") or []
+            alt_dist_km = alternate["distance_km"]
+            alt_dur_h = alternate["duration_h"]
+            delta_h = round(alt_dur_h - dur_h, 1)
+            delta_text = f"+{delta_h:.1f}h" if delta_h > 0 else "same ETA"
+            if closure_detected:
+                rerouting_label = "Rerouting active due to road closure"
+            else:
+                rerouting_label = "Rerouting active due to high congestion"
+            alternate_note = (
+                f"Reroute option: {alt_dist_km:.0f} km ({_format_duration(alt_dur_h)}, {delta_text} vs original)"
+            )
+        else:
+            reroute_points = _fallback_curve_points(origin_lat, origin_lon, dest_lat, dest_lon, bend=0.25)
+            rerouting_label = "Rerouting active"
+            alternate_note = "Alternate route estimated from traffic simulation."
 
     result = {
-        "route_distance_km":     road_km,
+        "route_distance_km": dist_km,
         "estimated_travel_time": _format_duration(dur_h),
-        "alternate_route_note":  alternate_note,
-        "_source": "haversine",
+        "alternate_route_note": alternate_note,
+        "route_points": route_points,
+        "reroute_route_points": reroute_points,
+        "rerouting_active": rerouting_active,
+        "rerouting_label": rerouting_label,
+        "_source": "ors" if primary else "haversine",
     }
     await cache_set(cache_key, result, 86400)
     return result

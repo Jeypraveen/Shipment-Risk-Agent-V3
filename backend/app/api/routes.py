@@ -11,7 +11,7 @@ Design contract:
 import asyncio
 import time
 from datetime import datetime, timezone
-
+from app.services.road_simulation import apply_road_simulation
 from fastapi import Header, Depends
 from app.models.schemas import AsyncAssessRequest, AssessJobResponse, AsyncAssessAcceptedResponse
 from app.core.auth import CurrentUser
@@ -37,7 +37,7 @@ from app.services.scoring import calculate_risk
 from app.services.road_scorer import calculate_road_risk
 from app.services.flight_scorer import calculate_flight_risk
 from app.services.llm import synthesize
-from app.services.routing import find_alternative_port
+from app.services.routing import find_alternative_port, build_sea_visual_routes
 from app.services.road_routing import get_road_route
 from app.services.gps import get_truck_position
 from app.services.flight import get_flight_position
@@ -522,6 +522,16 @@ async def _run_sea_pipeline(shipment_id: str, t_start: float, log) -> Assessment
             cyclone_category=signals.cyclone_category,
         )
 
+    sea_visual_route = {}
+    if vp and shipment.destination_lat is not None and shipment.destination_lon is not None:
+        sea_visual_route = await build_sea_visual_routes(
+            origin_lat=vp.lat,
+            origin_lon=vp.lon,
+            dest_lat=shipment.destination_lat,
+            dest_lon=shipment.destination_lon,
+            alt_port_name=alt_port,
+        )
+
     llm_out = await synthesize(shipment, signals, scoring, alt_port=alt_port, alt_dist=alt_dist)
     latency_ms = round((time.monotonic() - t_start) * 1000)
     log.info("sea_complete", latency_ms=latency_ms)
@@ -547,6 +557,10 @@ async def _run_sea_pipeline(shipment_id: str, t_start: float, log) -> Assessment
         proactive_mitigation_strategies=llm_out.get("proactive_mitigation_strategies", []),
         alternative_port=alt_port,
         alternative_port_distance_nm=alt_dist,
+        route_points=sea_visual_route.get("route_points"),
+        reroute_route_points=sea_visual_route.get("reroute_route_points"),
+        rerouting_active=sea_visual_route.get("rerouting_active"),
+        rerouting_label=sea_visual_route.get("rerouting_label"),
         vessel_position=vp.model_dump() if vp else None,
         sea_remaining_distance_nm=sea_eta_data.get("remaining_distance_nm"),
         sea_estimated_arrival_hours=sea_eta_data.get("estimated_arrival_hours"),
@@ -587,14 +601,12 @@ async def _run_sea_pipeline(shipment_id: str, t_start: float, log) -> Assessment
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> AssessmentResponse:
-
     shipment = await _resolve_shipment(shipment_id)
+    origin_name = resolve_port_name(shipment.origin_port) or shipment.origin_port or "Origin"
+    dest_name = resolve_port_name(shipment.destination_port) or shipment.destination_port or "Destination"
     log.info("road_shipment_loaded", carrier=shipment.carrier_name)
 
     base_ml_score = predict_base_score(shipment)
-
-    origin_name = resolve_port_name(shipment.origin_port or "")
-    dest_name   = resolve_port_name(shipment.destination_port or "")
 
     (
         congestion_data,
@@ -603,7 +615,8 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
         gps_data,
     ) = await asyncio.gather(
         fetch_road_congestion(
-            origin_name, dest_name,
+            origin_name,
+            dest_name,
             shipment.origin_lat or 0.0,
             shipment.origin_lon or 0.0,
             shipment.destination_lat or 0.0,
@@ -618,10 +631,10 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
         return_exceptions=True,
     )
 
-    congestion_data    = _safe_dict(congestion_data)
-    road_events_data   = _safe_dict(road_events_data)
-    road_weather_data  = _safe_dict(road_weather_data)
-    gps_data           = _safe_dict(gps_data)
+    congestion_data = _safe_dict(congestion_data)
+    road_events_data = _safe_dict(road_events_data)
+    road_weather_data = _safe_dict(road_weather_data)
+    gps_data = _safe_dict(gps_data)
 
     closure_detected = road_events_data.get("road_closure_detected", False)
 
@@ -666,17 +679,31 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
         freshness_map=freshness,
     )
 
-    scoring = calculate_road_risk(base_ml_score, signals, shipment)
-    log.info("road_scoring", final=scoring.score, level=scoring.level,
-             congestion_source=congestion_data.get("data_source"))
+    sim_result = await apply_road_simulation(shipment, signals, route_data)
 
-    route_distance_km     = route_data.get("route_distance_km")
+    tp = signals.truck_position
+    rerouting_label = sim_result.get("rerouting_label")
+    rerouting_active = sim_result.get("rerouting_active", False)
+    support_agencies = sim_result.get("support_agencies", [])
+    congestion_percent = sim_result.get("congestion_percent")
+    incident_type = sim_result.get("incident_type")
+
+    scoring = calculate_road_risk(base_ml_score, signals, shipment)
+    log.info(
+        "road_scoring",
+        final=scoring.score,
+        level=scoring.level,
+        congestion_source=congestion_data.get("data_source"),
+    )
+
+    route_distance_km = route_data.get("route_distance_km")
     estimated_travel_time = route_data.get("estimated_travel_time")
-    alternate_route_note  = route_data.get("alternate_route_note")
+    alternate_route_note = route_data.get("alternate_route_note")
 
     road_eta_data = {}
     if tp and shipment.destination_lat is not None and shipment.destination_lon is not None:
         from app.services.road_routing import get_road_route_from_current
+
         road_eta_data = await get_road_route_from_current(
             current_lat=tp.lat,
             current_lon=tp.lon,
@@ -689,15 +716,100 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
         )
 
     llm_out = await synthesize(
-        shipment, signals, scoring,
+        shipment,
+        signals,
+        scoring,
         route_distance_km=route_distance_km,
         estimated_travel_time=estimated_travel_time,
         alternate_route_note=alternate_route_note,
+        rerouting_label=rerouting_label,
     )
+
+    if incident_type == "high_congestion":
+        llm_out["primary_issue"] = "Severe road congestion is affecting the original route"
+        llm_out["root_cause"] = (
+            f"Mock road simulation for {shipment_id} forced congestion above 70%, "
+            f"which requires route switching to protect ETA."
+        )
+        llm_out["identified_risks"] = list(
+            dict.fromkeys(
+                [
+                    f"Congestion operating at {congestion_percent}%" if congestion_percent else "Severe congestion",
+                    "Extended idle time on the original corridor",
+                    "ETA breach risk if reroute is not activated",
+                ]
+            )
+        )
+        llm_out["proactive_mitigation_strategies"] = list(
+            dict.fromkeys(
+                [
+                    f"[IMMEDIATE] {rerouting_label}" if rerouting_label else "[IMMEDIATE] Activate alternate route",
+                    "[URGENT] Inform consignee and warehouse team about revised ETA",
+                    "[MONITOR] Track traffic recovery on the original route every 15 minutes",
+                ]
+            )
+        )
+
+    elif incident_type == "accident":
+        agency_lines = [
+            f"[IMMEDIATE] Contact {a.get('agency_name')} — {a.get('contact_number')}"
+            for a in support_agencies[:3]
+            if a.get("agency_name") and a.get("contact_number")
+        ]
+        llm_out["primary_issue"] = "Accident reported near the truck's current location"
+        llm_out["root_cause"] = (
+            "The RD002 mock incident engine triggered an accident event, requiring immediate roadside support coordination."
+        )
+        llm_out["identified_risks"] = [
+            "Truck stoppage near incident zone",
+            "Delay risk due to emergency response activity",
+            "Cargo handoff / transshipment may be required",
+        ]
+        llm_out["proactive_mitigation_strategies"] = list(
+            dict.fromkeys(
+                agency_lines
+                + [
+                    "[URGENT] Coordinate alternate truck handoff if the original vehicle cannot continue",
+                    "[MONITOR] Keep consignee updated until movement resumes",
+                ]
+            )
+        )
+
+    elif incident_type == "police_arrest_driver":
+        agency_lines = [
+            f"[IMMEDIATE] Contact {a.get('agency_name')} — {a.get('contact_number')}"
+            for a in support_agencies[:3]
+            if a.get("agency_name") and a.get("contact_number")
+        ]
+        llm_out["primary_issue"] = "Police hold / driver arrest is blocking the shipment"
+        llm_out["root_cause"] = (
+            "The RD002 mock incident engine triggered a police driver-hold scenario, requiring immediate operational intervention."
+        )
+        llm_out["identified_risks"] = [
+            "Shipment movement halted by driver unavailability",
+            "Documentation / authority coordination required",
+            "Transshipment risk if a replacement driver is needed",
+        ]
+        llm_out["proactive_mitigation_strategies"] = list(
+            dict.fromkeys(
+                agency_lines
+                + [
+                    "[URGENT] Dispatch replacement driver or standby vehicle",
+                    "[URGENT] Coordinate with legal / police liaison before cargo handoff",
+                    "[MONITOR] Update consignee every 30 minutes until the route is restored",
+                ]
+            )
+        )
+
     latency_ms = round((time.monotonic() - t_start) * 1000)
     log.info("road_complete", latency_ms=latency_ms)
 
     ss = scoring.sub_scores
+    agency_contacts_summary = [
+        f"{a.get('agency_name')}: {a.get('contact_number')}"
+        for a in support_agencies[:3]
+        if a.get("agency_name") and a.get("contact_number")
+    ]
 
     return AssessmentResponse(
         shipment_id=shipment_id,
@@ -720,12 +832,17 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
         route_distance_km=route_distance_km,
         estimated_travel_time=estimated_travel_time,
         alternate_route_note=alternate_route_note,
+        rerouting_label=rerouting_label,
+        rerouting_active=rerouting_active,
+        incident_type=incident_type,
+        road_support_agencies=support_agencies,
         road_remaining_distance_km=road_eta_data.get("remaining_distance_km"),
         road_estimated_arrival_hours=road_eta_data.get("estimated_arrival_hours"),
         road_estimated_arrival_formatted=road_eta_data.get("estimated_arrival_formatted"),
         road_delay_buffer_hours=road_eta_data.get("delay_buffer_hours"),
         signals_summary={
             "traffic_congestion": signals.traffic_congestion_level,
+            "congestion_percent": congestion_percent if congestion_percent is not None else round(signals.traffic_congestion_level * 100),
             "travel_time_ratio": signals.travel_time_ratio,
             "incident_count": signals.incident_count,
             "congestion_delay_h": signals.congestion_delay_hours,
@@ -734,6 +851,10 @@ async def _run_road_pipeline(shipment_id: str, t_start: float, log) -> Assessmen
             "accident_mentions": signals.accident_mentions,
             "fog_probability": signals.fog_probability,
             "ice_risk": signals.ice_risk,
+            "incident_type": incident_type,
+            "reroute_required": signals.reroute_required,
+            "nearby_agency_count": signals.nearby_agency_count,
+            "agency_contacts_summary": agency_contacts_summary,
             "score_adjustments": scoring.adjustments,
         },
         mode_risk_breakdown={
@@ -1064,9 +1185,17 @@ async def _safe_route(
     origin_lat: float, origin_lon: float,
     dest_lat: float, dest_lon: float,
     closure_detected: bool = False,
+    high_congestion: bool = False,
 ) -> dict:
     try:
-        result = await get_road_route(origin_lat, origin_lon, dest_lat, dest_lon, closure_detected=closure_detected)
+        result = await get_road_route(
+            origin_lat,
+            origin_lon,
+            dest_lat,
+            dest_lon,
+            closure_detected=closure_detected,
+            high_congestion=high_congestion,
+        )
         return result if isinstance(result, dict) else {}
     except Exception:
         return {}

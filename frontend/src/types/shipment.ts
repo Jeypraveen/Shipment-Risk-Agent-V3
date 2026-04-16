@@ -1,63 +1,60 @@
+export type TransportMode = "sea" | "road" | "air";
+
+export interface Shipment {
+  shipment_id: string;
+  transport_mode: string;
+  cargo_type?: string;
+  carrier_name?: string;
+  origin_port?: string;
+  destination_port?: string;
+  origin_airport?: string;
+  destination_airport?: string;
+  origin_lat?: number;
+  origin_lon?: number;
+  destination_lat?: number;
+  destination_lon?: number;
+  historical_avg_transit_days?: number;
+  route_delay_p95?: number;
+  carrier_reliability_index?: number;
+
+  cargo_value_usd?: number;
+  temp_controlled?: boolean;
+  hazmat_class?: string;
+  estimated_arrival?: string;
+  vessel_imo?: string;
+  vessel_mmsi?: string;
+  vessel_name?: string;
+  vessel_size_teu?: number;
+  vessel_current_lat?: number;
+  vessel_current_lon?: number;
+  truck_current_lat?: number;
+  truck_current_lon?: number;
+  truck_speed_kmh?: number;
+  truck_heading?: number;
+  flight_number?: string;
+  airline?: string;
+  flight_current_lat?: number;
+  flight_current_lon?: number;
+  flight_altitude_m?: number;
+  flight_velocity_mps?: number;
+  flight_heading?: number;
+  device_id?: string;
+}
+
+export interface ShipmentsResponse {
+  shipments: Shipment[];
+}
+
+export interface CreateShipmentResponse {
+  shipment: Shipment;
+  message: string;
+}
+
 export interface HealthResponse {
   status: string;
   ml_model_loaded: boolean;
   cache_connected: boolean;
   db_connected: boolean;
-}
-
-export interface Shipment {
-  shipment_id: string;
-  transport_mode: "sea" | "road" | "air" | string;
-
-  cargo_type?: string | null;
-  carrier_name?: string | null;
-
-  origin_port?: string | null;
-  destination_port?: string | null;
-  origin_airport?: string | null;
-  destination_airport?: string | null;
-
-  origin_lat?: number | null;
-  origin_lon?: number | null;
-  destination_lat?: number | null;
-  destination_lon?: number | null;
-
-  historical_avg_transit_days?: number | null;
-  route_delay_p95?: number | null;
-  carrier_reliability_index?: number | null;
-
-  // admin-visible optional fields
-  cargo_value_usd?: number | null;
-  temp_controlled?: boolean | null;
-  hazmat_class?: string | null;
-  estimated_arrival?: string | null;
-
-  vessel_imo?: string | null;
-  vessel_mmsi?: string | null;
-  vessel_name?: string | null;
-  vessel_size_teu?: number | null;
-  vessel_current_lat?: number | null;
-  vessel_current_lon?: number | null;
-
-  truck_current_lat?: number | null;
-  truck_current_lon?: number | null;
-  truck_speed_kmh?: number | null;
-  truck_heading?: number | null;
-
-  flight_number?: string | null;
-  airline?: string | null;
-  flight_current_lat?: number | null;
-  flight_current_lon?: number | null;
-  flight_altitude_m?: number | null;
-  flight_velocity_mps?: number | null;
-  flight_heading?: number | null;
-
-  device_id?: string | null;
-}
-
-export interface ShipmentsResponse {
-  shipments: Shipment[];
-  count: number;
 }
 
 export interface Position {
@@ -75,7 +72,6 @@ export interface Position {
   source?: string;
   fallback_reason?: string;
 }
-
 export interface SignalsSummary {
   wind_kn?: number;
   wave_m?: number;
@@ -99,15 +95,25 @@ export interface SignalsSummary {
   turbulence_risk?: number;
   ground_stop?: boolean;
   thunderstorm?: boolean;
+
+  incident_type?: string;
+  reroute_required?: boolean;
+  nearby_agency_count?: number;
+  congestion_percent?: number;
+  agency_contacts_summary?: string[];
 }
 
 export interface ModeRiskBreakdown {
   mode: string;
   base_ml_score: number;
   final_score: number;
+  sub_scores?: Record<string, unknown>;
   top_adjustments?: string[];
   vessel_at_anchor?: number;
   cyclone_threat?: boolean;
+  travel_time_ratio?: number;
+  incident_count?: number;
+  congestion_source?: string;
 }
 
 export interface DataFreshness {
@@ -122,6 +128,11 @@ export interface AssessmentResponse {
   risk_level: string;
   score_confidence: string;
   base_ml_score: number;
+  weather_risk?: number;
+  news_risk?: number;
+  disaster_risk?: number;
+  congestion_risk?: number;
+  route_risk?: number;
   primary_issue?: string;
   root_cause?: string;
   identified_risks?: string[];
@@ -131,23 +142,35 @@ export interface AssessmentResponse {
   flight_position?: Position | null;
   signals_summary?: SignalsSummary;
   mode_risk_breakdown?: ModeRiskBreakdown;
+
+
   alternative_port?: string | null;
   alternative_port_distance_nm?: number | null;
+
   route_distance_km?: number | null;
   estimated_travel_time?: string | null;
   alternate_route_note?: string | null;
+
+  route_points?: number[][] | null;
+  reroute_route_points?: number[][] | null;
+  rerouting_active?: boolean | null;
+  rerouting_label?: string | null;
+
   road_remaining_distance_km?: number | null;
   road_estimated_arrival_hours?: number | null;
   road_estimated_arrival_formatted?: string | null;
   road_delay_buffer_hours?: number | null;
+
   sea_remaining_distance_nm?: number | null;
   sea_estimated_arrival_hours?: number | null;
   sea_estimated_arrival_formatted?: string | null;
   sea_delay_buffer_hours?: number | null;
+
   air_remaining_distance_km?: number | null;
   air_estimated_arrival_hours?: number | null;
   air_estimated_arrival_formatted?: string | null;
   air_delay_buffer_hours?: number | null;
+
   data_freshness?: DataFreshness;
   pipeline_latency_ms?: number;
   parse_warning?: string;
@@ -161,7 +184,7 @@ export interface AssessRequest {
 
 export interface CreateShipmentRequest {
   shipment_id: string;
-  transport_mode: "sea" | "road" | "air";
+  transport_mode: TransportMode;
   cargo_type: string;
   cargo_value_usd: number;
   temp_controlled: boolean;
@@ -239,29 +262,14 @@ export interface AssessJobResponse {
   idempotency_key?: string;
 }
 
-
-
-export interface AsyncAssessRequest {
-  shipment_id: string;
-  query?: string;
-}
-
-export interface AssessJobResponse {
-  job_id: string;
-  shipment_id: string;
-  status: "queued" | "processing" | "completed" | "failed" | string;
-  transport_mode?: string;
-  result_json?: Record<string, unknown>;
-  error_message?: string;
-  created_at?: string;
-  updated_at?: string;
-  idempotency_key?: string;
-}
-
-export interface AsyncAssessAcceptedResponse {
-  message: string;
-  job: AssessJobResponse;
-  reused_existing: boolean;
+export interface RoadSupportAgency {
+  agency_name: string;
+  service_type?: string | null;
+  contact_person?: string | null;
+  contact_number?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  distance_km?: number | null;
 }
 
 
@@ -270,9 +278,4 @@ export interface AsyncAssessAcceptedResponse {
   message: string;
   job: AssessJobResponse;
   reused_existing: boolean;
-}
-
-export interface CreateShipmentResponse {
-  shipment: Record<string, unknown>;
-  message: string;
 }

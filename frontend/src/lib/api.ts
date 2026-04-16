@@ -5,7 +5,6 @@ import type {
   AssessmentResponse,
   AssessRequest,
   CreateShipmentRequest,
-  CreateShipmentResponse,
   ShipmentSensitiveInfo,
   ShipmentSensitiveUpsertRequest,
   AsyncAssessRequest,
@@ -13,6 +12,11 @@ import type {
   AsyncAssessAcceptedResponse,
 } from "@/types/shipment";
 import type { AuthMeResponse } from "@/types/auth";
+
+export interface CreateShipmentResponse {
+  shipment: unknown;
+  message: string;
+}
 
 const BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || "http://127.0.0.1:8000";

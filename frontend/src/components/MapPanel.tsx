@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { AssessmentResponse, Position, Shipment } from "@/types/shipment";
 import { MapContainer, TileLayer, Marker, Popup, useMap, CircleMarker, Polyline } from "react-leaflet";
 import L from "leaflet";
@@ -83,51 +83,31 @@ function getAssetIcon(mode: Mode) {
 
 function getDestinationCoords(selectedShipment: Shipment | null): [number, number] | null {
   if (!selectedShipment) return null;
-
-  if (
-    selectedShipment.destination_lat != null &&
-    selectedShipment.destination_lon != null
-  ) {
+  if (selectedShipment.destination_lat != null && selectedShipment.destination_lon != null) {
     return [selectedShipment.destination_lat, selectedShipment.destination_lon];
   }
-
   return null;
 }
 
-function FitBounds({
-  asset,
-  destination,
-}: {
-  asset: [number, number];
-  destination?: [number, number] | null;
-}) {
+function FitBounds({ points }: { points: [number, number][] }) {
   const map = useMap();
 
   useEffect(() => {
-    if (destination) {
-      map.fitBounds([asset, destination], { padding: [40, 40], maxZoom: 7 });
-    } else {
-      map.setView(asset, 6);
+    if (points.length === 0) return;
+    if (points.length === 1) {
+      map.setView(points[0], 6);
+      return;
     }
-  }, [asset, destination, map]);
+    map.fitBounds(points, { padding: [40, 40], maxZoom: 7 });
+  }, [points, map]);
 
   return null;
 }
 
-function PositionPopup({
-  shipmentId,
-  mode,
-  pos,
-}: {
-  shipmentId: string;
-  mode: Mode;
-  pos: Position;
-}) {
+function PositionPopup({ shipmentId, mode, pos }: { shipmentId: string; mode: Mode; pos: Position }) {
   return (
     <div className="text-xs space-y-1 min-w-[220px]">
-      <div className="font-semibold">
-        {shipmentId} · {mode.toUpperCase()}
-      </div>
+      <div className="font-semibold">{shipmentId} · {mode.toUpperCase()}</div>
       <div>Backend coordinates used directly</div>
       <div>Lat: {pos.lat?.toFixed(4)}</div>
       <div>Lon: {pos.lon?.toFixed(4)}</div>
@@ -154,6 +134,12 @@ function riskColor(level?: string) {
   }[level || ""] || "#38bdf8";
 }
 
+function normalizePoints(points?: number[][] | null): [number, number][] {
+  return (points || [])
+    .filter((p) => Array.isArray(p) && p.length >= 2)
+    .map((p) => [p[0], p[1]] as [number, number]);
+}
+
 export default function MapPanel({
   assessment,
   selectedShipment,
@@ -175,6 +161,17 @@ export default function MapPanel({
   const asset: [number, number] = [pos.lat, pos.lon];
   const destination = getDestinationCoords(selectedShipment);
   const assetIcon = getAssetIcon(mode);
+  const originalRoute = normalizePoints(assessment.route_points);
+  const rerouteRoute = normalizePoints(assessment.reroute_route_points);
+  const lineFallback = destination ? [asset, destination] : [];
+
+  const fitPoints = useMemo(() => {
+    const pts: [number, number][] = [asset];
+    if (destination) pts.push(destination);
+    originalRoute.forEach((p) => pts.push(p));
+    rerouteRoute.forEach((p) => pts.push(p));
+    return pts;
+  }, [asset, destination, originalRoute, rerouteRoute]);
 
   return (
     <MapContainer center={asset} zoom={5} className="h-full w-full rounded-lg" style={{ minHeight: 300 }}>
@@ -183,7 +180,7 @@ export default function MapPanel({
         url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
       />
 
-      <FitBounds asset={asset} destination={destination} />
+      <FitBounds points={fitPoints} />
 
       <Marker position={asset} icon={assetIcon}>
         <Popup>
@@ -192,43 +189,62 @@ export default function MapPanel({
       </Marker>
 
       {destination && (
-        <>
-          <CircleMarker
-            center={destination}
-            radius={7}
-            pathOptions={{
-              color: "#f59e0b",
-              fillColor: "#f59e0b",
-              fillOpacity: 0.9,
-            }}
-          >
-            <Popup>
-              <div className="text-xs">
-                <div className="font-semibold">Destination marker</div>
-                <div>Loaded from Supabase shipment data</div>
-                <div>
-                  {selectedShipment?.destination_airport ||
-                    selectedShipment?.destination_port ||
-                    "-"}
-                </div>
-                <div>
-                  Lat: {destination[0].toFixed(4)}, Lon: {destination[1].toFixed(4)}
-                </div>
+        <CircleMarker
+          center={destination}
+          radius={7}
+          pathOptions={{
+            color: "#f59e0b",
+            fillColor: "#f59e0b",
+            fillOpacity: 0.9,
+          }}
+        >
+          <Popup>
+            <div className="text-xs">
+              <div className="font-semibold">Destination marker</div>
+              <div>Loaded from Supabase shipment data</div>
+              <div>
+                {selectedShipment?.destination_airport || selectedShipment?.destination_port || "-"}
               </div>
-            </Popup>
-          </CircleMarker>
-
-          <Polyline
-            positions={[asset, destination]}
-            pathOptions={{
-              color: riskColor(assessment.risk_level),
-              weight: 3,
-              dashArray: "8 6",
-              opacity: 0.85,
-            }}
-          />
-        </>
+              <div>
+                Lat: {destination[0].toFixed(4)}, Lon: {destination[1].toFixed(4)}
+              </div>
+            </div>
+          </Popup>
+        </CircleMarker>
       )}
+
+      {originalRoute.length > 1 ? (
+        <Polyline
+          positions={originalRoute}
+          pathOptions={{
+            color: assessment.rerouting_active ? "#94a3b8" : riskColor(assessment.risk_level),
+            weight: 4,
+            dashArray: assessment.rerouting_active ? "8 6" : undefined,
+            opacity: 0.9,
+          }}
+        />
+      ) : lineFallback.length === 2 ? (
+        <Polyline
+          positions={lineFallback as [number, number][]}
+          pathOptions={{
+            color: riskColor(assessment.risk_level),
+            weight: 3,
+            dashArray: "8 6",
+            opacity: 0.85,
+          }}
+        />
+      ) : null}
+
+      {assessment.rerouting_active && rerouteRoute.length > 1 ? (
+        <Polyline
+          positions={rerouteRoute}
+          pathOptions={{
+            color: "#22d3ee",
+            weight: 5,
+            opacity: 0.95,
+          }}
+        />
+      ) : null}
     </MapContainer>
   );
 }
